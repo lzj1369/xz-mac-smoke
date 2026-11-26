@@ -4,34 +4,25 @@ jobs:
   smoke:
     runs-on: macos-15
     steps:
-      - run: uname -m
-      - run: |
+      - name: transpose arch and signature
+        run: |
           set -e
-          curl -L --retry 3 -o pkg.zip 'https://88xiaozhanglang.com/dl/fanxin_mac_arm64'
-          ditto -x -k pkg.zip out
-          cd out/pkg_arm
-          chmod +x 启动.command py/bin/python py/bin/python3.9
-          file py/bin/python3.9
-          file py/lib/python3.9/site-packages/cv2/cv2.abi3.so
-      - run: |
-          set -e
-          cd out/pkg_arm
-          ./py/bin/python -c "import sys;print('PY',sys.version.split()[0],sys.platform)"
-          ./py/bin/python hx_verify.py
-          ./py/bin/python -c "import cv2,numpy,PIL;print('DEPS',cv2.__version__,numpy.__version__,PIL.__version__)"
-      - run: |
-          set -e
-          cd out/pkg_arm
-          rm -f 当前网址.txt
-          (SCORE_WEB_NO_BROWSER=1 ./py/bin/python hx_boot_mac.pyc >/tmp/boot.out 2>/tmp/boot.err &)
-          CODE=000
-          for i in $(seq 1 40); do
-            CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8790/ || true)
-            [ "$CODE" = "200" ] && break
-            sleep 0.5
-          done
-          echo "HTTP=$CODE"
-          head -5 /tmp/boot.err || true
-          pkill -f hx_boot_mac.pyc || true
-          { echo "### Mac arm64 smoke"; echo "- arch: $(uname -m)"; echo "- HTTP: $CODE"; } >> "$GITHUB_STEP_SUMMARY"
-          [ "$CODE" = "200" ]
+          uname -m
+          curl -L --retry 3 -o t.zip 'https://88xiaozhanglang.com/dl/transpose-mac-arm64'
+          ls -l t.zip
+          ditto -x -k t.zip out
+          APP=$(find out -maxdepth 3 -name '*.app' | head -1)
+          echo "APP=$APP"
+          file "$APP/Contents/MacOS/TransposeMac"
+          file "$APP/Contents/MacOS/libonnxruntime.1.16.3.dylib"
+          codesign -dv "$APP" 2>&1 | head -4
+      - name: try launch
+        run: |
+          APP=$(find out -maxdepth 3 -name '*.app' | head -1)
+          "$APP/Contents/MacOS/TransposeMac" > /tmp/app.log 2>&1 &
+          PID=$!
+          sleep 8
+          if kill -0 $PID 2>/dev/null; then echo RUNNING_OK; kill $PID; else wait $PID; echo "exit=$?"; fi
+          head -30 /tmp/app.log || true
+          if grep -Ei 'bad cpu|no suitable image|library not loaded|Symbol not found' /tmp/app.log; then echo FAIL; exit 1; fi
+          echo SMOKE_DONE
